@@ -51,7 +51,13 @@ import com.sun.net.httpserver.HttpExchange;
  * {@code developer.run-annotations}, "fix these now";</li>
  * <li>{@code POST your-turn} - emits {@code developer.your-turn}, "review
  * what changed and fix every pending annotation";</li>
- * <li>{@code GET status} - {@code {pendingAnnotations}}, across all views.</li>
+ * <li>{@code GET status} - {@code {pendingAnnotations}}, across all views;</li>
+ * <li>{@code GET share}, {@code POST share} - {@code {on}}: the public link
+ * for reviewers ({@link Share});</li>
+ * <li>{@code GET feedback.js}, {@code POST feedback} - the reviewers' widget
+ * and what they send: feedback the developer accepts
+ * ({@code POST annotations/accept}) or deletes. The app lets a request that
+ * came through the link reach these two and nothing else.</li>
  * </ul>
  * Only pages from a loopback origin may call it, so another site can't hand
  * over on the developer's behalf. In practice the caller is the app, which
@@ -66,8 +72,8 @@ final class ClaudePanel {
 
     private static final int MAX_BODY = 256 * 1024;
 
-    /** The panel's source in a checkout, read live so an edit needs no rebuild. */
-    private static final String PLUGIN_SOURCE = "devloop/daemon/src/main/resources/devloop/copilot-plugin.js";
+    /** The scripts' source in a checkout, read live so an edit needs no rebuild. */
+    private static final String SCRIPT_SOURCES = "devloop/daemon/src/main/resources/devloop";
 
     private final Path root;
     private final Annotations copilotComments;
@@ -94,6 +100,9 @@ final class ClaudePanel {
             }
             String path = exchange.getRequestURI().getPath()
                     .substring("/devloop/".length());
+            // The app says where it listens; a share link needs to know.
+            Share.get().appPort(
+                    exchange.getRequestHeaders().getFirst(Share.PORT_HEADER));
             String method = exchange.getRequestMethod();
             if (method.equals("OPTIONS")) {
                 exchange.getResponseHeaders().add(
@@ -114,7 +123,38 @@ final class ClaudePanel {
     private void route(HttpExchange exchange, String request)
             throws IOException {
         switch (request) {
-        case "GET copilot-plugin.js" -> plugin(exchange);
+        case "GET copilot-plugin.js", "GET point.js", "GET feedback.js" -> script(
+                exchange, request.substring("GET ".length()));
+        case "POST feedback" -> {
+            // From a reviewer, through the share link: stored for the
+            // developer to look at. Nothing of it is echoed or run.
+            if (annotations.addFeedback(body(exchange))) {
+                send(exchange, 200, "application/json", "{}");
+            } else {
+                send(exchange, 429, "text/plain", "too much feedback waiting");
+            }
+        }
+        case "POST annotations/accept" -> {
+            List<Long> ids = null;
+            if (body(exchange).get("ids") instanceof List<?> list) {
+                ids = new ArrayList<>();
+                for (Object o : list) {
+                    ids.add(((Number) o).longValue());
+                }
+            }
+            annotations.accept(ids);
+            reply(exchange, true);
+        }
+        case "GET share" -> send(exchange, 200, "application/json",
+                Share.get().json());
+        case "POST share" -> {
+            if (Boolean.TRUE.equals(body(exchange).get("on"))) {
+                Share.get().start(0);
+            } else {
+                Share.get().stop();
+            }
+            send(exchange, 200, "application/json", Share.get().json());
+        }
         case "GET status" -> send(exchange, 200, "application/json",
                 "{\"pendingAnnotations\":" + (annotations.open()
                         + copilotComments.pending().size()) + "}");
@@ -200,18 +240,19 @@ final class ClaudePanel {
         }
     }
 
-    private void plugin(HttpExchange exchange) throws IOException {
+    private void script(HttpExchange exchange, String name)
+            throws IOException {
         exchange.getResponseHeaders().add("Cache-Control", "no-store");
-        Path source = root.resolve(PLUGIN_SOURCE);
+        Path source = root.resolve(SCRIPT_SOURCES).resolve(name);
         if (Files.isRegularFile(source)) {
             send(exchange, 200, "text/javascript",
                     Files.readString(source, StandardCharsets.UTF_8));
             return;
         }
         try (InputStream in = ClaudePanel.class
-                .getResourceAsStream("/devloop/copilot-plugin.js")) {
+                .getResourceAsStream("/devloop/" + name)) {
             if (in == null) {
-                send(exchange, 404, "text/plain", "plugin not in the jar");
+                send(exchange, 404, "text/plain", name + " not in the jar");
                 return;
             }
             send(exchange, 200, "text/javascript",

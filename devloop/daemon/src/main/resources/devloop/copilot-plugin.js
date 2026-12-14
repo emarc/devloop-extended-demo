@@ -11,17 +11,19 @@
 // Copilot's plugin API is addPanel() and nothing else, so selection is read
 // the way Copilot persists it (sessionStorage) and through its event bus.
 
+import { describePoint as pointAt } from './point.js';
+
 const base = new URL('.', import.meta.url).href;
 const TAG = 'devloop-annotations-panel';
 const OPEN = ['pending', 'sent', 'working'];
+// Reviewers' notes through the share link wait here until the developer accepts them.
+const FEEDBACK = 'feedback';
 
 const copilot = () => window.Vaadin?.copilot;
 const tree = () => copilot()?.tree;
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const px = (n) => `${Math.round(n)} px`;
-const size = (r) => `${Math.round(r.width)} x ${Math.round(r.height)}`;
 
 async function post(path, body) {
   const response = await fetch(base + path, {
@@ -59,14 +61,27 @@ function describe(node) {
 
 function resolve(target) {
   try {
-    return tree()?.findByTreePath(target.treePath);
+    return target.treePath ? tree()?.findByTreePath(target.treePath) : undefined;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/** A reviewer's browser has no Copilot tree: its targets come with a CSS path instead. */
+function elementOf(target) {
+  const element = resolve(target)?.element;
+  if (element instanceof Element || !target.css) {
+    return element;
+  }
+  try {
+    return document.querySelector(target.css);
   } catch (e) {
     return undefined;
   }
 }
 
 function rectOf(target) {
-  const element = resolve(target)?.element;
+  const element = elementOf(target);
   if (!(element instanceof Element) || !element.isConnected) {
     return undefined;
   }
@@ -94,116 +109,7 @@ function uiId() {
   return (tree()?.allNodesFlat ?? []).find((n) => n.isFlowComponent && n.node?.uiId >= 0)?.node.uiId;
 }
 
-const CONTAINERS =
-  /layout|scroller|card|details|tabsheet|accordion-panel|dialog|^div$|^section$|^main$|^form$|^article$|^aside$|^header$|^footer$|^nav$/;
-
-/**
- * A point, in words: the layout it is in, where it falls among the layout's
- * children, and pixel distances to the nearest child and to the layout's edges.
- * Every pixel is inside some layout, so there is always an anchor.
- */
-function describePoint(x, y) {
-  const boxes = [];
-  for (const n of tree()?.allNodesFlat ?? []) {
-    if (n.element instanceof Element && n.element.isConnected) {
-      const r = n.element.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        boxes.push({ n, r });
-      }
-    }
-  }
-  const hit = boxes
-    .filter((b) => x >= b.r.left && x <= b.r.right && y >= b.r.top && y <= b.r.bottom)
-    .sort((a, b) => b.n.depth - a.n.depth || a.r.width * a.r.height - b.r.width * b.r.height);
-  if (!hit.length) {
-    return null;
-  }
-  // The layout is the innermost thing here that lays out children. On top of
-  // a component that doesn't (a button, a grid), the point is also "on" that.
-  const box = hit.find((b) => CONTAINERS.test(b.n.element.localName)) ?? hit[hit.length - 1];
-  let on = hit.find((b) => b.n.parent === box.n);
-  if (on === box || !on) {
-    on = null;
-  }
-  const c = box.r;
-  const name = box.n.name;
-  const label = (b) => b.n.nameAndIdentifier || b.n.name;
-  const kids = (box.n.children ?? []).map((k) => boxes.find((b) => b.n === k)).filter(Boolean);
-  const style = getComputedStyle(box.n.element);
-  const row = style.display.includes('flex') && style.flexDirection.startsWith('row');
-  const middle = (b) => (row ? b.r.left + b.r.width / 2 : b.r.top + b.r.height / 2);
-  const index = kids.filter((k) => middle(k) < (row ? x : y)).length;
-  const after = kids[index - 1];
-  const before = kids[index];
-
-  const lines = [];
-  const refs = [box.n];
-  if (on) {
-    lines.push(
-      `on ${label(on)}: ${px(x - on.r.left)} from its left edge, ${px(y - on.r.top)} from its top (it is ${size(on.r)})`,
-    );
-    refs.push(on.n);
-  }
-  let place = `in ${label(box)}`;
-  if (!kids.length) {
-    place += ', which is empty';
-  } else if (after && before) {
-    place += `, between ${label(after)} and ${label(before)}`;
-  } else if (after) {
-    place += `, after ${label(after)} (the last child)`;
-  } else {
-    place += `, before ${label(before)} (the first child)`;
-  }
-  lines.push(place);
-
-  let near = null;
-  for (const k of kids) {
-    if (on && k.n === on.n) {
-      continue;
-    }
-    const dx = x < k.r.left ? k.r.left - x : x > k.r.right ? x - k.r.right : 0;
-    const dy = y < k.r.top ? k.r.top - y : y > k.r.bottom ? y - k.r.bottom : 0;
-    const d = Math.hypot(dx, dy);
-    if (!near || d < near.d) {
-      near = { k, dx, dy, d };
-    }
-  }
-  let guides = [];
-  if (near && near.d > 0) {
-    const r = near.k.r;
-    const parts = [];
-    if (near.dy) {
-      parts.push(`${px(near.dy)} ${y > r.bottom ? 'below' : 'above'} ${label(near.k)}`);
-      guides.push({ x1: x, y1: y > r.bottom ? r.bottom : r.top, x2: x, y2: y, text: px(near.dy) });
-    }
-    if (near.dx) {
-      parts.push(`${px(near.dx)} ${x > r.right ? 'right of' : 'left of'} ${parts.length ? 'it' : label(near.k)}`);
-      guides.push({ x1: x > r.right ? r.right : r.left, y1: y, x2: x, y2: y, text: px(near.dx) });
-    } else {
-      parts.push(`${px(x - r.left)} from its left edge`);
-    }
-    lines.push(parts.join(', '));
-    refs.push(near.k.n);
-  }
-  lines.push(
-    `${px(x - c.left)} from the left edge and ${px(c.right - x)} from the right edge of ${name}; ` +
-      `${px(y - c.top)} from its top, ${px(c.bottom - y)} from its bottom`,
-  );
-  lines.push(`${name} is ${size(c)}, ${row ? 'horizontal' : 'vertical'}`);
-  if (!guides.some((g) => g.y1 === g.y2)) {
-    guides.push({ x1: c.left, y1: y, x2: x, y2: y, text: px(x - c.left) });
-  }
-  [after, before].forEach((b) => b && refs.push(b.n));
-  return {
-    fx: (x - c.left) / c.width,
-    fy: (y - c.top) / c.height,
-    short: `Point in ${name}`,
-    container: describe(box.n),
-    lines,
-    refs: [...new Set(refs)].map(describe),
-    guides,
-  };
-}
+const describePoint = (x, y) => pointAt(tree()?.allNodesFlat ?? [], x, y, describe);
 
 function pointPosition(point) {
   const r = rectOf(point.container);
@@ -260,6 +166,14 @@ const STYLE = `
   ${TAG} .dla-foot { display: flex; gap: 0.5rem; padding: 0.5rem 0.75rem 0.75rem; border-top: 1px solid var(--dla-line); }
   ${TAG} .dla-foot vaadin-button { flex: 1; }
   ${TAG} .dla-empty { padding: 0.75rem 0; color: var(--dla-dim); }
+  ${TAG} .dla-share { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; margin: 0 0.75rem 0.5rem; padding: 0.375rem 0.5rem; border-radius: 8px;
+    background: var(--dla-soft); font-size: 0.75rem; }
+  ${TAG} .dla-share a { color: var(--dla-blue); overflow-wrap: anywhere; }
+  ${TAG} .dla-share .dla-hint { flex-basis: 100%; }
+  ${TAG} .dla-c.feedback { border-style: dashed; }
+  ${TAG} .feedback .dla-n { background: #8250df; }
+  ${TAG} .dla-sh { display: flex; align-items: center; gap: 0.5rem; }
+  ${TAG} .dla-sh .dla-b { text-transform: none; letter-spacing: 0; font-weight: 400; }
   ${TAG} .dla-msg { padding: 0 0.75rem 0.5rem; font-size: 0.75rem; color: var(--dla-dim); }
 `;
 
@@ -330,7 +244,9 @@ class DevLoopAnnotationsPanel extends HTMLElement {
         </span>
         <span class="dla-sp"></span>
         <button class="dla-b plain" data-act="clear-done" hidden>Clear done</button>
+        <button class="dla-b plain" data-act="share" title="A public link for reviewers: they can add feedback, nothing else">Share…</button>
       </div>
+      <div class="dla-share" data-share hidden></div>
       <div class="dla-list">
         <div class="dla-c new" data-composer hidden>
           <div class="dla-st" data-title style="color:var(--dla-blue);font-weight:600"></div>
@@ -422,10 +338,33 @@ class DevLoopAnnotationsPanel extends HTMLElement {
         this.renderItems();
         this.draw();
       }
+      this.renderShare(await (await fetch(base + 'share')).json());
     } catch (e) {
       this.say('offline');
     }
     this.renderFooter();
+  }
+
+  // The share link: a tunnel the daemon keeps, for reviewers. See feedback.js.
+  renderShare(share) {
+    if (JSON.stringify(share) === JSON.stringify(this.share)) {
+      return;
+    }
+    this.share = share;
+    const row = this.querySelector('[data-share]');
+    const button = this.querySelector('[data-act="share"]');
+    button.hidden = share.state !== 'off';
+    row.hidden = share.state === 'off';
+    if (share.state === 'on') {
+      row.innerHTML = `<a href="${esc(share.url)}" target="_blank" rel="noopener">${esc(share.url.replace('https://', ''))}</a>
+        <span class="dla-sp"></span><button class="dla-b" data-act="share-copy">Copy</button><button class="dla-b plain" data-act="share-stop">Stop</button>
+        <span class="dla-hint">Anyone with this link can use the app and send feedback. They get no Copilot and can't run anything.</span>`;
+    } else if (share.state === 'starting') {
+      row.innerHTML = `<span>Opening a public link… ${esc(share.message ?? '')}</span>`;
+    } else {
+      row.innerHTML = `<span>No link: ${esc(share.message ?? 'failed')}</span><span class="dla-sp"></span>
+        <button class="dla-b" data-act="share">Try again</button><button class="dla-b plain" data-act="share-stop">✕</button>`;
+    }
   }
 
   say(message) {
@@ -449,33 +388,43 @@ class DevLoopAnnotationsPanel extends HTMLElement {
       sections.get(key).items.push(a);
     };
     const title = (a) => (a.viewTitle || a.view) + (a.view === here ? ' · this view' : '');
-    shown.filter((a) => !general(a) && a.view === here).forEach((a) => add(a.view, title(a), a));
-    shown.filter((a) => !general(a) && a.view !== here).forEach((a) => add(a.view, title(a), a));
-    shown.filter(general).forEach((a) => add('', 'General · no component', a));
+    const feedback = shown.filter((a) => a.status === FEEDBACK);
+    const own = shown.filter((a) => a.status !== FEEDBACK);
+    feedback.forEach((a) =>
+      add(FEEDBACK, `Feedback to look at · ${feedback.length} <span class="dla-sp"></span><button class="dla-b" data-act="accept-all">Accept all</button>`, a),
+    );
+    own.filter((a) => !general(a) && a.view === here).forEach((a) => add(a.view, esc(title(a)), a));
+    own.filter((a) => !general(a) && a.view !== here).forEach((a) => add(a.view, esc(title(a)), a));
+    own.filter(general).forEach((a) => add('', 'General · no component', a));
 
     let html = '';
     for (const section of sections.values()) {
-      html += `<div class="dla-sh">${esc(section.title)}</div>` + section.items.map((a) => this.card(a, here)).join('');
+      html += `<div class="dla-sh">${section.title}</div>` + section.items.map((a) => this.card(a, here)).join('');
     }
     if (!shown.length && !this.composing) {
       html = `<div class="dla-empty">No annotations${this.filter === 'view' ? ' on this view' : ''} yet. Select what a note is about
         and press Add comment, or press <kbd>C</kbd> with a selection.</div>`;
     }
     this.querySelector('[data-items]').innerHTML = html;
-    this.querySelector('[data-act="clear-done"]').hidden = !this.items.some((a) => !OPEN.includes(a.status));
+    this.querySelector('[data-act="clear-done"]').hidden = !this.items.some((a) => ['done', 'skipped'].includes(a.status));
     this.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === this.filter)));
   }
 
   card(a, here) {
-    const closed = a.status === 'done' ? 'closed' : a.status === 'skipped' ? 'skipped' : a.status === 'working' ? 'working' : '';
+    const closed = { done: 'closed', skipped: 'skipped', working: 'working', feedback: 'feedback' }[a.status] ?? '';
+    const from = a.from ? ` · from ${esc(a.from)}` : '';
     const chips =
       (a.targets ?? []).map((t) => `<span class="dla-chip">${esc(t.name)}</span>`).join('') +
       (a.point ? `<span class="dla-chip">${esc(a.point.short ?? 'Point')}</span>` : '');
     let state;
     let actions = '';
     switch (a.status) {
+      case FEEDBACK:
+        state = `From ${esc(a.from || 'a reviewer')}${a.view === here ? '' : ' · on ' + esc(a.viewTitle || a.view)}`;
+        actions = `<button class="dla-b" data-act="accept" title="Add it to your annotations, as pending">Accept</button>`;
+        break;
       case 'pending':
-        state = 'Pending';
+        state = 'Pending' + from;
         actions = `<button class="dla-b" data-act="run">▶ Run</button><button class="dla-b plain" data-act="edit">Edit</button>`;
         break;
       case 'sent':
@@ -738,6 +687,22 @@ class DevLoopAnnotationsPanel extends HTMLElement {
         case 'reopen':
           await post('annotations/reopen', { id: item.id });
           break;
+        case 'accept':
+          await post('annotations/accept', { ids: [item.id] });
+          break;
+        case 'accept-all':
+          await post('annotations/accept', {});
+          break;
+        case 'share':
+          await post('share', { on: true });
+          break;
+        case 'share-stop':
+          await post('share', { on: false });
+          break;
+        case 'share-copy':
+          await navigator.clipboard.writeText(this.share.url);
+          this.say('Link copied.');
+          break;
         case 'delete':
           await post('annotations/delete', { id: item.id });
           break;
@@ -798,7 +763,7 @@ class DevLoopAnnotationsPanel extends HTMLElement {
       }
     };
     for (const a of this.items) {
-      if (a.view !== here || !OPEN.includes(a.status) || a.id === this.editing) {
+      if (a.view !== here || !(OPEN.includes(a.status) || a.status === FEEDBACK) || a.id === this.editing) {
         continue;
       }
       if (a.point) {

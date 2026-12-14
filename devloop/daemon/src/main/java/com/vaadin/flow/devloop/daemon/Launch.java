@@ -1872,7 +1872,8 @@ final class Launch {
         if (LOOP_OWNED.contains(name) || JVM_ARGS_PROPERTY.equals(name)) {
             return false;
         }
-        return name.startsWith("vaadin.") || name.startsWith("spring.");
+        return name.startsWith("vaadin.") || name.startsWith("spring.")
+                || name.equals(Share.ADDON_PILL_PROPERTY);
     }
 
     /**

@@ -216,6 +216,11 @@ def briefing():
         if len(pending) > 6:
             lines.append(f"    … {len(pending) - 6} more: devloop/vdx annotations")
 
+    feedback = [e for e in new["events"] if e["type"] == "feedback.added"]
+    if feedback:
+        lines.append(f"Reviewer feedback through the share link: {len(feedback)} new note(s), waiting in the "
+                     "Annotations panel for the developer to accept or dismiss. Not yours to act on until accepted.")
+
     if os.path.isfile(NOTES) and os.path.getsize(NOTES) > 0:
         lines.append("Open review notes from an earlier review: .vaadin/review-notes.md")
 

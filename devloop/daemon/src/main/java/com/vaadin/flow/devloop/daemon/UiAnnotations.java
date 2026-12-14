@@ -44,7 +44,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * States: {@code pending} (collected), {@code sent} (the developer pressed
  * Run), {@code working} (Claude picked it up), {@code done} and
- * {@code skipped} (Claude's verdict, with a one-line result).
+ * {@code skipped} (Claude's verdict, with a one-line result). Before all of
+ * those, {@code feedback}: a note from a reviewer who used the app through the
+ * share link ({@link Share}). It is the developer's to accept (then it is
+ * pending) or dismiss; until then Claude is not shown it.
  * <p>
  * Kept in {@value #FILE} under the application, as
  * {@code {next, items:[{id, text, status, result, view, targets, point, ...}]}}.
@@ -56,6 +59,8 @@ import java.util.concurrent.ConcurrentHashMap;
 final class UiAnnotations {
 
     static final String FILE = ".vaadin/annotations.json";
+
+    private static final String FEEDBACK = "feedback";
 
     private static final List<String> FROM_BROWSER = List.of("text", "view",
             "viewTitle", "viewClass", "targets", "point", "browser");
@@ -104,6 +109,61 @@ final class UiAnnotations {
         return item;
     }
 
+    /** How much unaccepted feedback is kept; more is refused. */
+    private static final int MAX_FEEDBACK = 200;
+
+    /**
+     * A reviewer's note, from the share link. Not an annotation yet: the
+     * journal gets its id and who sent it, never its text.
+     *
+     * @return false when there is too much unaccepted feedback already
+     */
+    synchronized boolean addFeedback(Map<String, Object> from) {
+        Map<String, Object> store = load();
+        if (items(store).stream().filter(UiAnnotations::isFeedback)
+                .count() >= MAX_FEEDBACK) {
+            return false;
+        }
+        long id = store.get("next") instanceof Number n ? n.longValue() : 1;
+        store.put("next", id + 1);
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("status", FEEDBACK);
+        item.put("createdAt", Instant.now().toString());
+        String name = clip(String.valueOf(from.getOrDefault("from", ""))
+                .replaceAll("\\p{Cntrl}", " ").strip(), 60);
+        item.put("from", name.isEmpty() ? "a reviewer" : name);
+        copy(from, item);
+        items(store).add(item);
+        save(store);
+        Events.emit("feedback.added", "reviewer",
+                "#" + id + " feedback through the share link on "
+                        + clip(String.valueOf(item.getOrDefault("view", "?")),
+                                80)
+                        + ", waiting for the developer to accept or dismiss it",
+                List.of(FILE), Map.of("id", String.valueOf(id)));
+        return true;
+    }
+
+    /**
+     * The developer accepts feedback - the given notes, or all for
+     * {@code null} - which makes them pending annotations.
+     */
+    synchronized List<Long> accept(Collection<Long> ids) {
+        Map<String, Object> store = load();
+        List<Long> accepted = new ArrayList<>();
+        for (Map<String, Object> item : items(store)) {
+            if (isFeedback(item) && (ids == null || ids.contains(id(item)))) {
+                item.put("status", "pending");
+                accepted.add(id(item));
+            }
+        }
+        if (!accepted.isEmpty()) {
+            save(store);
+        }
+        return accepted;
+    }
+
     /** Replaces text and targets; an edited annotation is pending again. */
     synchronized boolean update(long id, Map<String, Object> from) {
         Map<String, Object> store = load();
@@ -133,7 +193,8 @@ final class UiAnnotations {
     synchronized int clearClosed() {
         Map<String, Object> store = load();
         int before = items(store).size();
-        items(store).removeIf(item -> !isOpen(item));
+        items(store).removeIf(
+                item -> !isOpen(item) && !isFeedback(item));
         save(store);
         return before - items(store).size();
     }
@@ -183,7 +244,13 @@ final class UiAnnotations {
         List<Map<String, Object>> all = items(load());
         List<String> lines = new ArrayList<>();
         int hidden = 0;
+        int feedback = 0;
         for (Map<String, Object> item : all) {
+            if (isFeedback(item)) {
+                // Not the developer's word yet, so not Claude's to read.
+                feedback++;
+                continue;
+            }
             if (ids != null ? !ids.contains(id(item))
                     : !closed && !isOpen(item)) {
                 hidden += ids == null ? 1 : 0;
@@ -202,6 +269,11 @@ final class UiAnnotations {
             lines.add("");
             lines.add("(" + hidden + " done or skipped: --all shows them)");
         }
+        if (feedback > 0) {
+            lines.add("");
+            lines.add("(" + feedback + " from reviewers, not shown: the "
+                    + "developer has not accepted them)");
+        }
         return lines;
     }
 
@@ -219,6 +291,12 @@ final class UiAnnotations {
                         : "  " + simpleName(viewClass.toString()))
                 + (viewPath == null ? "" : " (" + viewPath + ")"));
         text(item).strip().lines().forEach(l -> lines.add("  \"" + l + "\""));
+        if (item.get("from") != null) {
+            lines.add("  from " + ("a reviewer".equals(item.get("from"))
+                    ? "a reviewer"
+                    : "a reviewer (" + item.get("from") + ")")
+                    + ", accepted by the developer");
+        }
         if (item.get("result") != null) {
             lines.add("  result: " + item.get("result"));
         }
@@ -440,6 +518,10 @@ final class UiAnnotations {
     private static boolean isOpen(Map<String, Object> item) {
         return List.of("pending", "sent", "working")
                 .contains(item.get("status"));
+    }
+
+    private static boolean isFeedback(Map<String, Object> item) {
+        return FEEDBACK.equals(item.get("status"));
     }
 
     private static long id(Map<String, Object> item) {

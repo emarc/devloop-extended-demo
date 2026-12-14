@@ -65,6 +65,13 @@ Maven isn't needed: `./mvnw` downloads it.
    Claude reads an annotation as text, with the source line of every component, so it doesn't
    open a browser to understand it.
 
+6. **Collect feedback from others.** **Share…** in the Annotations panel (or
+   `devloop/vdx share`) opens a public link to the running app. Whoever opens it can use the
+   app and press **Give feedback**: pick components or a spot, write a note, send. They get no
+   Copilot and can't run anything. Their notes show up in your panel under "Feedback to look
+   at"; **Accept** makes one a pending annotation like your own, ✕ drops it. Claude sees a
+   note only after you accept it. The first share downloads `cloudflared` (about 40 MB).
+
 Want to see an error reported? Open **Error Demo** in the menu and click "Add sample tasks":
 it has a bug that throws on the server. Send Claude a prompt, and the briefing carries the
 exception's root cause and the line in `ErrorDemoView.java` it came from.
@@ -76,7 +83,7 @@ exception's root cause and the line in `ErrorDemoView.java` it came from.
 | `src/` | The generated Vaadin app: a task list (`com.porotype.examplefeature`), plus an Error Demo view with a deliberate bug (`com.porotype.devloopdemo`). |
 | `devloop/` | The extended daemon (`daemon/`), its build (`build.sh`) and client (`vdx`). [README](devloop/README.md). |
 | `.vaadin/vaadin-dev` | The stock Dev Loop client from `mvn vaadin:install-dev-cli`, with a marked block at the top that hands every command to `devloop/vdx`. Reinstalling the CLI removes that block. |
-| `src/main/java/com/porotype/devloopdemo/DevLoopCopilotPlugin.java` | Adds the Annotations panel to Copilot when the daemon runs the app, and tells the daemon which source lines an annotation's components come from (`AnnotationSources`); nothing otherwise. |
+| `src/main/java/com/porotype/devloopdemo/DevLoopCopilotPlugin.java` | Adds the Annotations panel to Copilot when the daemon runs the app, and tells the daemon which source lines an annotation's components come from (`AnnotationSources`). Gives visitors through the share link the feedback widget instead, and lets them post feedback only. Nothing without the daemon. |
 | `.claude/hooks/devloop_events.py`, `.claude/settings.json` | The hooks: the briefing at each prompt, and the marks that attribute Claude's own edits. |
 | `.claude/skills/review-dev-changes/` | What Claude does with the briefing: review, fix silently or ask, batch the annotations, keep your changes in their own commit. |
 | `.claude/skills/vaadin-devloop/` | The stock Dev Loop skill (generated): how Claude starts the app and applies its edits. |

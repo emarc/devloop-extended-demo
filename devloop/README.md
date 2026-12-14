@@ -64,6 +64,7 @@ script, against the same daemon.
 | `trigger add NAME RE \| rm NAME \| list` | Turns matching log lines into `trigger.NAME` journal events. Kept in `.vaadin/triggers.properties`, so it survives `mvn clean` and can be committed. |
 | `annotations [--ids N,N] [--all] [--json]` | Prints the UI annotations from the Annotations panel as text: what each is about, with source lines. |
 | `annotations working\|done\|skip ID… [-- RESULT]` | Records what the agent does with an annotation; the panel shows it on the row. |
+| `share [--port N]`, `share status`, `share stop` | Opens (and prints) a public link to the running app for reviewers, who can leave feedback and nothing else. Stays up across app restarts. |
 | `emit TYPE [k=v…] [-- text]` | Records an outside event (an agent's note, a CI step). |
 | `emit claim SOURCE PATH… [-- label]` | Claims a write: "these bytes are mine". |
 | *(app-contributed verbs)* | The extension seam, below. Nothing uses it in this project yet. |
@@ -82,6 +83,8 @@ The events the journal records, each with `seq`, `at`, `type`, `source`, `summar
 | `copilot.annotation.added` / `.edited` / `.resolved` / `.removed` | copilot | One per comment in Copilot's own `vaadin-copilot-comments.json`, with its text, view and selected components (`Annotations`). |
 | `copilot.apply` | daemon | The bridge applying a Copilot write 500 ms after it lands, as an IDE plugin's hot-swap would. Without it, Copilot reports success and nothing goes live. |
 | `trigger.NAME` | app | A registered log pattern matched. |
+| `feedback.added` | reviewer | A note sent through the share link, with its id and view but not its text. It waits for the developer to accept it. |
+| `share.started` / `share.stopped` | daemon | The share link opened (`url=…`) or closed. |
 | `developer.run-annotations` | developer | "Run" on an annotation in the panel: `ids=3`, no text. Fix those now. |
 | `developer.your-turn` | developer | "Run all" in the panel (`ClaudePanel`): review what changed and fix every open annotation. What each hand-over means is in the `review-dev-changes` skill. Claude's `vdx watch --type developer.` wakes it at once; without a watch, the next prompt's briefing carries it. |
 | `agent.bash` | agent | Start/end marks around Claude's Bash calls, for attribution (below). |
@@ -194,6 +197,36 @@ https://claude.ai/artifact/3Uxoa8FeaSA8FRrgPs6gWi
   as Copilot's own comment panel does. Pins and outlines are drawn inside `copilot-main`,
   which is in the browser's top layer. All of that is private API of Copilot 25.4.0-rc3.
 
+### Feedback through a share link
+
+For collecting notes from peers and stakeholders on the running app, without giving them the
+development tools.
+
+- **The link** is a Cloudflare quick tunnel opened with the
+  [Dev Tunnel add-on](https://vaadin.com/directory/component/dev-tunnel-for-vaadin)
+  (`org.parttio:dev-tunnel`, a dependency of the app). The add-on would open it from inside
+  the app, where a restart closes it and the next one has a new address. Here the daemon opens
+  it instead (`Share`, through the add-on's `PublicUrl` API, loaded from the app's classpath),
+  so the link lasts as long as the daemon. The add-on's own "Remote" button is switched off in
+  the app (`-Ddev.tunnel.enabled=false`), leaving one way to share.
+- **Who is a reviewer:** a request that carries Cloudflare's `Cf-Connecting-Ip` or `Cf-Ray`
+  header, which the tunnel adds and a visitor can't remove. The app decides on that, in
+  `DevLoopCopilotPlugin`:
+  - their page gets `feedback.js` instead of the Copilot panel;
+  - of `/devloop/*` they reach `GET feedback.js`, `GET point.js` and `POST feedback`;
+    everything else is a 403, so they can't list, run, edit, accept or share.
+  Flow itself already denies them its dev tools and Copilot (`vaadin.devmode.hostsAllowed`
+  stays as it is: local only).
+- **The widget** (`feedback.js`) is the panel's composer without Copilot: click a component,
+  Shift+click for several, or place a point; a text and a name. Components are found in the
+  DOM through Flow's client (`getNodeId`), so the app adds source lines as it does for the
+  developer's annotations. Since node ids are per session, each target also carries a CSS
+  path, which is how the developer's panel outlines it.
+- **Triage:** what arrives is `feedback`, a state before `pending`. The panel lists it first,
+  with the reviewer's name; Accept makes it a pending annotation, ✕ deletes it. Until then
+  `vdx annotations` only counts it and the journal has its id but not its text: a stranger's
+  words reach Claude only through the developer.
+
 ### The extension seam
 
 The app can contribute verbs. It opens a second connection, `<token> extend NAME VERB[,…]`,
@@ -209,6 +242,15 @@ Observability Kit findings (`vdx o11y`) from the original prototype come back.
   dot file in `.idea/` / `.vscode/` of the app module wins, and Copilot writes then show as
   `external` and aren't auto-applied. Untested with a real IntelliJ. The ask upstream: Copilot
   reports writes to the daemon directly.
+- **The share link is open to anyone who has it**, for as long as it is up: they use the app
+  with whatever rights the app gives an anonymous visitor, and each gets their own session
+  (so "this row" is their data, at their window size). Up to 200 unaccepted notes are kept.
+  Stop sharing when done. Quick tunnels allow 200 concurrent requests and no server-sent events.
+- **The feedback widget is one layer on the page**, under dialogs and overlays the app opens
+  in the browser's top layer, and it doesn't see components inside a shadow root.
+- **Dev Tunnel 0.9.1 names Vaadin 25.3**; only its `PublicUrl` API is used here, on 25.4.
+  It keeps `cloudflared` in `~/.cache/dev-tunnel`; where that isn't writable, point
+  `-Ddev.tunnel.cloudflared=<binary>` at one through `VAADIN_DEV_DAEMON_OPTS`.
 - **The Annotations panel has no entry in Copilot's context menu** (a plugin can't add one;
   `C` on a selection stands in) and no count on its toolbar button.
 - **Removing one of several selected components** with its chip can't be told to Copilot (no
@@ -267,10 +309,11 @@ Observability Kit findings (`vdx o11y`) from the original prototype come back.
 
 - `daemon/src/main/java/com/vaadin/flow/devloop/daemon/`: new are `Events`, `LogTail`,
   `SourceWatch`, `Attribution`, `CopilotBridge`, `Annotations`, `UiAnnotations`, `ClaudePanel`,
-  `MiniJson`; the panel script is in `daemon/src/main/resources/devloop/`. In the app,
+  `Share`, `MiniJson`; the scripts (`copilot-plugin.js`, `feedback.js`, `point.js`) are in
+  `daemon/src/main/resources/devloop/`. In the app,
   `com.porotype.devloopdemo` has the forwarder and `AnnotationSources`.
   Changed are `Daemon` (verbs, event emission, extension seam),
-  `Launch` (JDWP flag), `HotswapAgentJar` (cache file name) and `AppProcess` (crash event). Everything
+  `Launch` (JDWP flag, one more property forwarded to the app), `HotswapAgentJar` (cache file name) and `AppProcess` (crash event). Everything
   else is untouched upstream `25.4.0-rc4` source.
 - To rebase onto a newer upstream: take `flow-devloop-daemon/src/main` at the new tag, and
   reapply `git diff <old tag> -- Daemon.java AppProcess.java` from this tree plus the new

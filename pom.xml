@@ -43,6 +43,13 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <!-- The share link for reviewers; the dev-loop daemon opens the tunnel (devloop/README.md) -->
+            <groupId>org.parttio</groupId>
+            <artifactId>dev-tunnel</artifactId>
+            <version>0.9.1</version>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>com.vaadin</groupId>
             <artifactId>vaadin-spring-boot-starter</artifactId>
         </dependency>

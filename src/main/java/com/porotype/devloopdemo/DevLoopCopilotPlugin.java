@@ -15,6 +15,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * Adds the dev loop's Annotations panel to Copilot. The daemon serves the panel
@@ -23,7 +25,12 @@ import java.util.Objects;
  * container, a remote host) can't reach that port, so the app forwards
  * {@code /devloop/*} to it and the page only talks to the app. On the way it
  * adds what only the app knows: where an annotation's components come from in
- * the source ({@link AnnotationSources}). Without the
+ * the source ({@link AnnotationSources}).
+ * <p>
+ * Someone who opens the app through the dev loop's share link (a tunnel, see
+ * {@code vdx share}) is a reviewer: they get a feedback widget instead of the
+ * panel, and of {@code /devloop/*} only what the widget needs, which is posting
+ * feedback. Flow already keeps its dev tools and Copilot from them. Without the
  * daemon (a production build, {@code mvn spring-boot:run}) the property is
  * unset and none of this is registered.
  */
@@ -31,6 +38,7 @@ import java.util.Objects;
 class DevLoopCopilotPlugin {
 
     private static final String PATH = "/devloop/";
+    private static final int MAX_BODY = 256 * 1024;
 
     @Bean
     VaadinServiceInitListener devLoopCopilotPluginScript() {
@@ -38,9 +46,12 @@ class DevLoopCopilotPlugin {
             if (daemonUrl() == null || event.getSource().getDeploymentConfiguration().isProductionMode()) {
                 return;
             }
-            event.addIndexHtmlRequestListener(response -> response.getDocument().head()
-                    .appendElement("script").attr("type", "module")
-                    .attr("src", response.getVaadinRequest().getContextPath() + PATH + "copilot-plugin.js"));
+            event.addIndexHtmlRequestListener(response -> {
+                var request = response.getVaadinRequest();
+                var script = throughShareLink(request::getHeader) ? "feedback.js" : "copilot-plugin.js";
+                response.getDocument().head().appendElement("script").attr("type", "module")
+                        .attr("src", request.getContextPath() + PATH + script);
+            });
         };
     }
 
@@ -58,6 +69,18 @@ class DevLoopCopilotPlugin {
         return plugin == null ? null : plugin.substring(0, plugin.lastIndexOf('/') + 1);
     }
 
+    /** All a reviewer may reach: the feedback widget and where it posts. */
+    private static final Set<String> FOR_REVIEWERS = Set.of("GET feedback.js", "GET point.js", "POST feedback");
+
+    /**
+     * Whether a request came through the share link. Cloudflare's tunnel adds
+     * these headers to every request it passes on, and a visitor can't take
+     * them off.
+     */
+    private static boolean throughShareLink(UnaryOperator<String> header) {
+        return header.apply("Cf-Connecting-Ip") != null || header.apply("Cf-Ray") != null;
+    }
+
     private static class DaemonForwarder extends HttpServlet {
 
         private final String base;
@@ -70,8 +93,17 @@ class DevLoopCopilotPlugin {
         @Override
         protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
             var path = request.getPathInfo() == null ? "" : request.getPathInfo().substring(1);
-            var body = request.getInputStream().readAllBytes();
-            if (request.getMethod().equals("POST") && (path.equals("annotations") || path.equals("annotations/update"))) {
+            if (throughShareLink(request::getHeader) && !FOR_REVIEWERS.contains(request.getMethod() + " " + path)) {
+                response.sendError(403, "not available through the share link");
+                return;
+            }
+            // The daemon takes no more than this either.
+            var body = request.getInputStream().readNBytes(MAX_BODY + 1);
+            if (body.length > MAX_BODY) {
+                response.sendError(413);
+                return;
+            }
+            if (request.getMethod().equals("POST") && Set.of("annotations", "annotations/update", "feedback").contains(path)) {
                 body = AnnotationSources.add(body, request);
             }
             var forward = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(5))
@@ -85,6 +117,8 @@ class DevLoopCopilotPlugin {
                 return;
             }
             forward.header("Origin", "http://localhost");
+            // Where the app listens, for the daemon to point a share link at.
+            forward.header("X-Devloop-App-Port", String.valueOf(request.getLocalPort()));
             if (request.getContentType() != null) {
                 forward.header("Content-Type", request.getContentType());
             }

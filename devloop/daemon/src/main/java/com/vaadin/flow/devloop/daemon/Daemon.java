@@ -170,6 +170,8 @@ public final class Daemon {
         new Handshake(pid, start, currentPort, currentToken, root.toString())
                 .write(root);
 
+        Share.get().configure(
+                () -> launch.resolved().map(Launch.Project::appClasspath));
         Runtime.getRuntime().addShutdownHook(new Thread(this::cleanup));
         startIdleWatchdog();
         startEventSources();
@@ -514,6 +516,7 @@ public final class Daemon {
             case "emit" -> emitVerb(args, log, out);
             case "trigger" -> triggerVerb(args, log, out);
             case "annotations" -> annotationsVerb(args, log, out);
+            case "share" -> shareVerb(args, log, out);
             case "shutdown" -> {
                 log.line("daemon shutting down");
                 if (!app.isIdle()) {
@@ -837,12 +840,7 @@ public final class Daemon {
      */
     private void annotationsVerb(List<String> args, Launch.Log log,
             PrintWriter out) {
-        // vdx sends the words base64-encoded, so a quoted result survives.
-        if (!args.isEmpty() && args.get(0).equals("--b64")) {
-            args = args.size() < 2 ? List.of()
-                    : List.of(new String(Base64.getDecoder().decode(args.get(1)),
-                            StandardCharsets.UTF_8).split("\u001f"));
-        }
+        args = decoded(args);
         UiAnnotations annotations = UiAnnotations.at(root);
         String sub = args.isEmpty() ? "" : args.get(0);
         try {
@@ -885,6 +883,57 @@ public final class Daemon {
         } catch (RuntimeException e) {
             log.line("usage: annotations [--ids N,N] [--all] [--json]"
                     + " | annotations working|done|skip ID... [-- RESULT]");
+            out.println("EXIT 64");
+        }
+    }
+
+    /** vdx sends a verb's words base64-encoded, so quoting survives. */
+    private static List<String> decoded(List<String> args) {
+        if (!args.isEmpty() && args.get(0).equals("--b64")) {
+            return args.size() < 2 ? List.of()
+                    : List.of(new String(Base64.getDecoder().decode(args.get(1)),
+                            StandardCharsets.UTF_8).split("\u001f"));
+        }
+        return args;
+    }
+
+    /**
+     * {@code share [--port N]} opens the public link for reviewers and waits
+     * for its address; {@code share status} and {@code share stop}.
+     */
+    private void shareVerb(List<String> args, Launch.Log log, PrintWriter out) {
+        args = decoded(args);
+        Share share = Share.get();
+        String sub = args.isEmpty() ? "" : args.get(0);
+        try {
+            switch (sub) {
+            case "status" -> {
+            }
+            case "stop" -> share.stop();
+            case "", "--port" -> {
+                if (app.isIdle()) {
+                    log.line("the app is not running: start it first");
+                    out.println("EXIT 1");
+                    return;
+                }
+                int at = args.indexOf("--port");
+                share.start(at >= 0 ? Integer.parseInt(args.get(at + 1)) : 0);
+                long until = System.nanoTime()
+                        + Duration.ofMinutes(3).toNanos();
+                while (share.json().contains("\"starting\"")
+                        && System.nanoTime() < until) {
+                    Thread.sleep(250);
+                }
+            }
+            default -> throw new IllegalArgumentException(sub);
+            }
+            log.line(share.describe());
+            out.println("EXIT " + (share.json().contains("\"failed\"") ? 1 : 0));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            out.println("EXIT 1");
+        } catch (RuntimeException e) {
+            log.line("usage: share [--port N] | share status | share stop");
             out.println("EXIT 64");
         }
     }
@@ -1137,6 +1186,7 @@ public final class Daemon {
         if (watchdog != null) {
             watchdog.shutdownNow();
         }
+        Share.get().stop();
         // Shutting down the daemon stops the app it owns, per the ownership
         // model.
         if (!app.isIdle()) {
