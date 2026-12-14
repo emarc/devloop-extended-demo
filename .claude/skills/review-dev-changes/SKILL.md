@@ -47,6 +47,10 @@ with the project, without taking them over and without hijacking the conversatio
    - Turn a question with an obvious answer into an action with that answer: not "should the
      avatar say Dev Loop Demo too?" but "Make the header avatar say Dev Loop Demo (it still
      says My Application)".
+   - A sketch (checklist) is a numbered action too, never only a remark or a trailing
+     question: "Make Delete work: delete the selected task (or say "all completed")". Name
+     the reading you would build and the alternative in a few words, so a number, or a number
+     and a word, answers it. Put it near the top: it is what the developer is waiting for.
    - Pending annotations are one item: "Fix the 3 pending annotations". Offering is fine;
      doing it without a yes is not.
    - Include the ask-later items worth doing now (tests, screenshots of the touched views).
@@ -74,6 +78,7 @@ with the project, without taking them over and without hijacking the conversatio
 | Looks right | Screenshot the view (Playwright). Copilot adds components with **default** padding and margins: misalignment against hand-tuned siblings, doubled padding from a wrapper layout, wrong heading level. |
 | Text | Spelling, grammar, tone, consistency with the rest of the UI copy. |
 | Code | Copilot writes at column 0, on one long line, with names generated from the text (`loremIpsumDolorSitAm`, `verticallayout`), and moves `add(...)` calls. Compare with the surrounding code. |
+| Sketches | Something started but not finished: a button with no listener, a field or column bound to nothing, an empty layout, placeholder text, a pill or badge with a fixed value. Read it as the developer showing what they want built, not as a mistake, and offer to build it. |
 | Rules | `CLAUDE.md` and the conventions of the surrounding code (theme tokens rather than hard-coded px, package structure). |
 
 ## Fix silently, ask now, or ask later
