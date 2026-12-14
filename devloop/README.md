@@ -10,7 +10,7 @@ coding agent working next to a developer also needs *"what happened since I last
 This directory prototypes that on top of the real Dev Loop.
 
 - **`daemon/`** is the Dev Loop daemon from [vaadin/flow](https://github.com/vaadin/flow),
-  module `flow-devloop-daemon` (Apache 2.0), tag **`25.4.0-alpha5`**, with an event journal
+  module `flow-devloop-daemon` (Apache 2.0), tag **`25.4.0-rc4`**, with an event journal
   added. The additions were first written on `25.3.0` and rebased; see [Files](#files).
 - **`build.sh`** builds `target/flow-devloop-daemon-x.jar` with `javac` and `jar`. The daemon
   is JDK-only; its Maven build extension (`mavenext/`, upstream since 25.4) compiles against
@@ -195,11 +195,9 @@ Observability Kit findings (`vdx o11y`) from the original prototype come back.
   Copilot warned on every Java edit. Here the jar is cached as `<version>/hotswap-agent.jar`
   and the app runs with `-agentlib:jdwp=…,suspend=n,address=127.0.0.1:0`: a debugger can
   attach on the port printed in `app.log`. `-Dvaadin.dev.jdwp=false` turns that off.
-- **Upstream `start` runs stale classes** when sources changed while no daemon was running:
-  it recompiles only when a pom changed, and `apply` never removes the class of a deleted
-  source (a reverted `@Route` view stays live). `StaleClasses` fixes this here, before each
-  `start` and `restart` (`restart` had the same problem with a `git pull` while the app ran). Its orphan check is name-based: a second top-level class in one file looks like an
-  orphan and costs a recompile on every start.
+- **Stale classes after a checkout or revert** (sources changed while no daemon ran) are fixed
+  upstream in 25.4 ([flow#26987](https://github.com/vaadin/flow/pull/26987)); the
+  `StaleClasses` check this prototype had is gone.
 - **`-XX:HotswapAgent` in `JAVA_TOOL_OPTIONS`** (some JetBrains Runtime setups set it for every
   JVM) crashes the `jar` tool and makes the app load HotswapAgent twice (`ClassFormatError:
   Duplicate method name "$$ha$…"`). `vdx` and `build.sh` drop that one flag. The stock daemon
@@ -232,7 +230,8 @@ Observability Kit findings (`vdx o11y`) from the original prototype come back.
   `MiniJson`; the panel script is in `daemon/src/main/resources/devloop/`.
   Changed are `Daemon` (verbs, event emission, extension seam, the stale-class check on start),
   `Launch` (JDWP flag), `HotswapAgentJar` (cache file name) and `AppProcess` (crash event). Everything
-  else is untouched upstream `25.4.0-alpha5` source.
+  else is untouched upstream `25.4.0-rc4` source.
 - To rebase onto a newer upstream: take `flow-devloop-daemon/src/main` at the new tag, and
   reapply `git diff <old tag> -- Daemon.java AppProcess.java` from this tree plus the new
-  files. The 25.3 → 25.4 rebase had three small conflicts, all in `Daemon.java`.
+  files. The 25.3 → 25.4 rebase had three small conflicts, all in `Daemon.java`; alpha5 → rc4 had one,
+  in `HotswapAgentJar.java` (`git merge-file` per changed file does it).

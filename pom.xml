@@ -9,7 +9,7 @@
     
     <properties>
         <java.version>25</java.version>
-        <vaadin.version>25.4.0-alpha5</vaadin.version>
+        <vaadin.version>25.4.0-rc4</vaadin.version>
     </properties>
     
     <parent>
