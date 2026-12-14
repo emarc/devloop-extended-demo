@@ -20,5 +20,7 @@ vite.generated.ts
 **/.eclipse/.copilot-plugin
 # Review notes the agent keeps between sessions (see the review-dev-changes skill)
 **/.vaadin/review-notes.md
+# The developer's UI annotations for the agent (Copilot's Annotations panel, devloop/)
+**/.vaadin/annotations.json
 __pycache__/
 .playwright-mcp/

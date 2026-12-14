@@ -17,11 +17,13 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * Adds the dev loop's "Claude" panel to Copilot. The daemon serves the panel
+ * Adds the dev loop's Annotations panel to Copilot. The daemon serves the panel
  * and its endpoints on a loopback port and passes their URL as
  * {@code vaadin.devloop.copilotPlugin}; a browser outside the machine (a
  * container, a remote host) can't reach that port, so the app forwards
- * {@code /devloop/*} to it and the page only talks to the app. Without the
+ * {@code /devloop/*} to it and the page only talks to the app. On the way it
+ * adds what only the app knows: where an annotation's components come from in
+ * the source ({@link AnnotationSources}). Without the
  * daemon (a production build, {@code mvn spring-boot:run}) the property is
  * unset and none of this is registered.
  */
@@ -68,9 +70,12 @@ class DevLoopCopilotPlugin {
         @Override
         protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
             var path = request.getPathInfo() == null ? "" : request.getPathInfo().substring(1);
+            var body = request.getInputStream().readAllBytes();
+            if (request.getMethod().equals("POST") && (path.equals("annotations") || path.equals("annotations/update"))) {
+                body = AnnotationSources.add(body, request);
+            }
             var forward = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(5))
-                    .method(request.getMethod(), HttpRequest.BodyPublishers.ofByteArray(
-                            request.getInputStream().readAllBytes()));
+                    .method(request.getMethod(), HttpRequest.BodyPublishers.ofByteArray(body));
             // What is posted here reaches Claude's context, so only the app's own
             // pages may post. The daemon in turn only takes loopback origins, and
             // this app is its loopback client.

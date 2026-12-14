@@ -57,6 +57,54 @@ final class MiniJson {
         throw new IllegalArgumentException("not a JSON object");
     }
 
+    /** Writes what {@link #parse} reads, objects indented one per line. */
+    static String write(Object value) {
+        StringBuilder sb = new StringBuilder();
+        write(value, sb, "");
+        return sb.toString();
+    }
+
+    private static void write(Object value, StringBuilder sb, String indent) {
+        if (value instanceof Map<?, ?> map) {
+            if (map.isEmpty()) {
+                sb.append("{}");
+                return;
+            }
+            sb.append('{');
+            String sep = "\n";
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                sb.append(sep).append(indent).append("  ")
+                        .append('"')
+                        .append(Json.escape(String.valueOf(e.getKey())))
+                        .append("\": ");
+                write(e.getValue(), sb, indent + "  ");
+                sep = ",\n";
+            }
+            sb.append('\n').append(indent).append('}');
+        } else if (value instanceof List<?> list) {
+            if (list.isEmpty()) {
+                sb.append("[]");
+                return;
+            }
+            sb.append('[');
+            String sep = "\n";
+            for (Object o : list) {
+                sb.append(sep).append(indent).append("  ");
+                write(o, sb, indent + "  ");
+                sep = ",\n";
+            }
+            sb.append('\n').append(indent).append(']');
+        } else if (value instanceof String s) {
+            sb.append('"').append(Json.escape(s)).append('"');
+        } else if (value instanceof Double d && d == Math.rint(d)
+                && !Double.isInfinite(d)) {
+            sb.append(d.longValue());
+        } else {
+            // Numbers, booleans and null print as JSON as they are.
+            sb.append(value);
+        }
+    }
+
     private Object value() {
         ws();
         if (i >= s.length()) {

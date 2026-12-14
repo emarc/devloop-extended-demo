@@ -9,8 +9,10 @@ or defer. Nothing here interrupts the developer.
 
   prompt  UserPromptSubmit. Briefing: new problems in the app; developer/Copilot
           changes not yet reviewed (kept until review-dev-changes marks them
-          reviewed, so they survive a context clear); pending UI annotations
-          (collected, fixed in one batch when asked); open review notes.
+          reviewed, so they survive a context clear); UI annotations (the dev
+          loop's own, .vaadin/annotations.json, and Copilot's): those the
+          developer pressed Run on, and the pending ones, which are collected
+          and fixed when asked; open review notes.
   pre     PreToolUse(Bash): mark the start of a shell command, so files it
           changes count as Claude's own.
   post    PostToolUse: Edit/Write -> claim the file as Claude's. Any tool ->
@@ -30,7 +32,8 @@ from datetime import datetime
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP = ROOT
 VDX = os.path.join(ROOT, "devloop", "vdx")
-ANNOTATIONS = os.path.join(APP, "vaadin-copilot-comments.json")
+ANNOTATIONS = os.path.join(APP, ".vaadin", "annotations.json")
+COPILOT_COMMENTS = os.path.join(APP, "vaadin-copilot-comments.json")
 NOTES = os.path.join(APP, ".vaadin", "review-notes.md")
 PROBLEMS = ("app.error", "app.crashed", "app.start-failed", "apply.failed")
 
@@ -105,27 +108,46 @@ def uncommitted(paths):
         return set(paths)
 
 
-def annotations():
+def annotations(status):
+    """The dev loop's own annotations in a state: pending (collected), sent
+    (the developer pressed Run and nobody picked it up yet)."""
     try:
         with open(ANNOTATIONS) as f:
+            items = json.load(f).get("items", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    notes = []
+    for a in items:
+        if a.get("status") != status:
+            continue
+        on = ", ".join(t.get("name", "?") for t in a.get("targets") or [])
+        if a.get("point"):
+            on = (on + ", " if on else "") + "a point"
+        text = " ".join(str(a.get("text", "")).split())
+        notes.append(f'#{a.get("id")} "{text}" on {a.get("view", "?")}' + (f" → {on}" if on else ""))
+    return notes
+
+
+def copilot_comments():
+    """Pending comments in Copilot's own Annotations panel."""
+    try:
+        with open(COPILOT_COMMENTS) as f:
             data = json.load(f)
     except (OSError, ValueError):
         return []
-    return [(view, a) for view, items in data.items()
-            for a in (items if isinstance(items, list) else [])
-            if a.get("status", "pending") == "pending"]
-
-
-def pending_annotations():
     notes = []
-    for view, a in annotations():
-        comps = ", ".join(c.get("displayName", "?") for c in a.get("selectedComponents", []))
-        notes.append(f'"{a.get("content", "")}" on {a.get("viewPath", view)}' + (f" → {comps}" if comps else ""))
+    for view, items in data.items():
+        for a in (items if isinstance(items, list) else []):
+            if a.get("status", "pending") != "pending":
+                continue
+            comps = ", ".join(c.get("displayName", "?") for c in a.get("selectedComponents", []))
+            notes.append(f'"{a.get("content", "")}" on {a.get("viewPath", view)}' + (f" → {comps}" if comps else ""))
     return notes
 
 
 def your_turn(evs):
-    """The latest "Your turn, Claude" press in Copilot's Claude panel, or None.
+    """The latest hand-over ("Run all" / "Your turn, Claude" in the Annotations
+    panel), or None.
 
     Only presses after the review cursor count: handling one ends by marking the
     journal reviewed past it, so a hand-over Claude's watch already handled is
@@ -133,9 +155,9 @@ def your_turn(evs):
     turns = [e for e in evs if e["type"] == "developer.your-turn"]
     if not turns:
         return None
-    return (f'The developer pressed "Your turn, Claude" in Copilot at {turns[-1]["at"][11:16]} UTC '
-            f'(#{turns[-1]["seq"]}): they handed over. Do the hand-over per the review-dev-changes '
-            f'skill: review the changes below, fix all pending annotations, report.')
+    return (f'The developer handed over in Copilot\'s Annotations panel at {turns[-1]["at"][11:16]} UTC '
+            f'(#{turns[-1]["seq"]}). Do the hand-over per the review-dev-changes skill: review the '
+            f'changes below, fix all open annotations, report.')
 
 
 def describe(path, f):
@@ -178,15 +200,21 @@ def briefing():
         lines.append(f"Developer/Copilot changes not yet reviewed (since event #{review_since}):")
         lines += [describe(p, f) for p, f in changes.items()]
 
-    added = [e for e in new["events"] if e["type"] == "copilot.annotation.added"]
-    pending = pending_annotations()
+    sent = annotations("sent")
+    if sent:
+        lines.append(f"The developer pressed Run on {len(sent)} UI annotation(s): fix these now "
+                     "(`devloop/vdx annotations` has the components and source lines):")
+        lines += [f"    {n[:200]}" for n in sent[:8]]
+
+    added = [e for e in new["events"] if e["type"] in ("annotation.added", "copilot.annotation.added")]
+    pending = annotations("pending") + copilot_comments()
     if pending:
         lines.append(f"Pending UI annotations: {len(pending)}" + (f" ({len(added)} new)" if added else "")
-                     + (" — requested above: fix them now." if requested else
-                        " — collected for a batch fix; fix only when the developer asks."))
+                     + (" — handed over above: fix them now." if requested else
+                        " — collected; fix only when the developer asks."))
         lines += [f"    {n[:160]}" for n in pending[:6]]
         if len(pending) > 6:
-            lines.append(f"    … {len(pending) - 6} more in vaadin-copilot-comments.json")
+            lines.append(f"    … {len(pending) - 6} more: devloop/vdx annotations")
 
     if os.path.isfile(NOTES) and os.path.getsize(NOTES) > 0:
         lines.append("Open review notes from an earlier review: .vaadin/review-notes.md")
@@ -200,7 +228,7 @@ def briefing():
          "fix silently only what the skill allows, otherwise end your reply with one short "
          "'Dev loop' note: what changed, then numbered proposed actions (cleanups, the "
          "annotation batch, fixes) the developer can answer with 'all' or '1 and 3'. "
-         "Fix annotations only when asked (a 'Your turn' press is asking)."])
+         "Fix annotations only when asked (Run on an annotation and a hand-over are asking)."])
 
 
 def midturn():
@@ -210,9 +238,14 @@ def midturn():
     windows = bash_windows(new["since"])
     changes = developer_changes(new["events"], windows)
     problems = [e for e in new["events"] if e["type"] in PROBLEMS]
-    added = [e for e in new["events"] if e["type"].startswith("copilot.annotation.")]
+    added = [e for e in new["events"] if e["type"].startswith(("annotation.", "copilot.annotation."))]
     turn = your_turn(new["events"])
     bits = [turn + " Finish the current step first."] if turn else []
+    runs = [e for e in new["events"] if e["type"] == "developer.run-annotations"]
+    if runs:
+        ids = ", ".join("#" + i for e in runs for i in e["data"].get("ids", "").split(",") if i)
+        bits.append(f"the developer pressed Run on annotation(s) {ids}: fix those after the current step "
+                    "(review-dev-changes skill)")
     if changes:
         bits.append("the developer changed " + ", ".join(os.path.basename(p) for p in changes)
                     + " (re-read before editing; review at the end of this task)")

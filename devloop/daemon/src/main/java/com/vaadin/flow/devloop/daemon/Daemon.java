@@ -513,6 +513,7 @@ public final class Daemon {
             case "watch" -> watchVerb(args, log, out);
             case "emit" -> emitVerb(args, log, out);
             case "trigger" -> triggerVerb(args, log, out);
+            case "annotations" -> annotationsVerb(args, log, out);
             case "shutdown" -> {
                 log.line("daemon shutting down");
                 if (!app.isIdle()) {
@@ -827,6 +828,65 @@ public final class Daemon {
                 data);
         log.line("recorded #" + e.seq());
         out.println("EXIT 0");
+    }
+
+    /**
+     * {@code annotations [--ids N,N] [--all] [--json]} reads the dev loop's UI
+     * annotations; {@code annotations working|done|skip ID... [-- RESULT]}
+     * records what Claude does with them, which the panel shows on the row.
+     */
+    private void annotationsVerb(List<String> args, Launch.Log log,
+            PrintWriter out) {
+        // vdx sends the words base64-encoded, so a quoted result survives.
+        if (!args.isEmpty() && args.get(0).equals("--b64")) {
+            args = args.size() < 2 ? List.of()
+                    : List.of(new String(Base64.getDecoder().decode(args.get(1)),
+                            StandardCharsets.UTF_8).split("\u001f"));
+        }
+        UiAnnotations annotations = UiAnnotations.at(root);
+        String sub = args.isEmpty() ? "" : args.get(0);
+        try {
+            switch (sub) {
+            case "working", "done", "skip" -> {
+                int dash = args.indexOf("--");
+                List<String> ids = args.subList(1,
+                        dash >= 0 ? dash : args.size());
+                String result = dash >= 0 ? String.join(" ",
+                        args.subList(dash + 1, args.size())) : null;
+                if (ids.isEmpty()) {
+                    throw new IllegalArgumentException("no id");
+                }
+                String status = sub.equals("skip") ? "skipped" : sub;
+                for (String id : ids) {
+                    log.line(annotations.status(
+                            Long.parseLong(id.replace("#", "")), status, result)
+                                    ? "#" + id.replace("#", "") + " " + status
+                                    : "no annotation " + id);
+                }
+            }
+            default -> {
+                List<Long> ids = null;
+                boolean all = args.contains("--all");
+                int at = args.indexOf("--ids");
+                if (at >= 0) {
+                    ids = new java.util.ArrayList<>();
+                    for (String id : args.get(at + 1).split(",")) {
+                        ids.add(Long.parseLong(id.strip().replace("#", "")));
+                    }
+                }
+                if (args.contains("--json")) {
+                    log.line(annotations.json().replace("\n", " "));
+                } else {
+                    annotations.describe(ids, all).forEach(log::line);
+                }
+            }
+            }
+            out.println("EXIT 0");
+        } catch (RuntimeException e) {
+            log.line("usage: annotations [--ids N,N] [--all] [--json]"
+                    + " | annotations working|done|skip ID... [-- RESULT]");
+            out.println("EXIT 64");
+        }
     }
 
     /** {@code trigger [list] | add NAME REGEX | rm NAME}. */

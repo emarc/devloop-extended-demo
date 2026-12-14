@@ -22,8 +22,7 @@ repository yet and will come back.
 - JDK 21 or newer, with `javac`: the extended daemon is built from source on first use.
 - Python 3, for the Claude Code hooks.
 - [Claude Code](https://claude.com/claude-code).
-- A browser on the same machine. Open the app at `http://localhost:8080`: Copilot's annotation
-  "Add" button only works in a secure context, and `localhost` counts as one.
+- A browser. Open the app at `http://localhost:8080`.
 - Copilot may ask you to sign in with a vaadin.com account.
 
 Maven isn't needed: `./mvnw` downloads it.
@@ -46,20 +45,25 @@ Maven isn't needed: `./mvnw` downloads it.
    button at the bottom-right), select a component and ask for a change: "make the Create
    button say Add task", "add a heading above the grid". Copilot's edits go live right away.
 
-3. **Add a UI annotation.** In Copilot's annotations mode, select a component and write a
-   note, such as "this should be primary-colored". Annotations are a to-do list for Claude; it
-   collects them and fixes them in one batch when you ask.
+3. **Annotate the UI.** In Copilot's edit mode, open **Annotations** in the toolbar (the
+   speech bubble). Select a component, or several with Shift+click, press **+ Add comment**
+   and write what should change: "these two should be the same height". Enter adds it and
+   keeps the composer open for the next one. For "add a Clear button here", use **place a
+   point** and click the spot. Annotations are a to-do list for Claude, across all views; it
+   collects them until you hand them over.
 
 4. **Send Claude any prompt.** "What's new?" works, and so does real work. Claude answers
    your prompt, reviews what you and Copilot changed (formatting, generated variable names,
    spacing, typos), and ends with a short "Dev loop" note: what changed, what it found, any
    question, as numbered actions you can answer with "all" or "1 and 3".
 
-5. **Hand over from the browser.** Copilot's toolbar has a **Claude** panel (the sparkles
-   icon, in edit and test mode) with one button: **Your turn, Claude**. Press it when you're
-   done: Claude reviews what you and Copilot changed and fixes all pending annotations. It
-   keeps a dev-loop watch on these presses once the app runs, so it starts right away, even
-   while idle; if no watch is running, it picks the hand-over up at your next prompt.
+5. **Hand over from the browser.** **Run** on an annotation (or Ctrl+Enter while writing
+   it) sends that one to Claude; **Run all** sends every pending one and asks for a review of
+   what you and Copilot changed. The row shows "Claude is working on this" and then its
+   result. Claude keeps a dev-loop watch on these presses once the app runs, so it starts
+   right away, even while idle; if no watch is running, it picks them up at your next prompt.
+   Claude reads an annotation as text, with the source line of every component, so it doesn't
+   open a browser to understand it.
 
 Want to see an error reported? Open **Error Demo** in the menu and click "Add sample tasks":
 it has a bug that throws on the server. Send Claude a prompt, and the briefing carries the
@@ -72,7 +76,7 @@ exception's root cause and the line in `ErrorDemoView.java` it came from.
 | `src/` | The generated Vaadin app: a task list (`com.porotype.examplefeature`), plus an Error Demo view with a deliberate bug (`com.porotype.devloopdemo`). |
 | `devloop/` | The extended daemon (`daemon/`), its build (`build.sh`) and client (`vdx`). [README](devloop/README.md). |
 | `.vaadin/vaadin-dev` | The stock Dev Loop client from `mvn vaadin:install-dev-cli`, with a marked block at the top that hands every command to `devloop/vdx`. Reinstalling the CLI removes that block. |
-| `src/main/java/com/porotype/devloopdemo/DevLoopCopilotPlugin.java` | Adds the Claude panel to Copilot when the daemon runs the app; nothing otherwise. |
+| `src/main/java/com/porotype/devloopdemo/DevLoopCopilotPlugin.java` | Adds the Annotations panel to Copilot when the daemon runs the app, and tells the daemon which source lines an annotation's components come from (`AnnotationSources`); nothing otherwise. |
 | `.claude/hooks/devloop_events.py`, `.claude/settings.json` | The hooks: the briefing at each prompt, and the marks that attribute Claude's own edits. |
 | `.claude/skills/review-dev-changes/` | What Claude does with the briefing: review, fix silently or ask, batch the annotations, keep your changes in their own commit. |
 | `.claude/skills/vaadin-devloop/` | The stock Dev Loop skill (generated): how Claude starts the app and applies its edits. |
